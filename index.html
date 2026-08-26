@@ -1,0 +1,1632 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Estação — Clima em tempo real</title>
+<meta name="description" content="Consulta meteorológica com busca de cidades, geolocalização, curva de 24 horas, previsão de oito dias, rosa dos ventos, arco solar, índice UV, qualidade do ar e uma atmosfera que reage aos dados recebidos.">
+<meta name="theme-color" content="#0A1020">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@200;300;400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ==========================================================================
+   ESTAÇÃO — identidade: atmosfera / meteorologia.
+   A cena é o fundo real da página; a leitura fica em painéis de vidro sobre
+   ela. Toda cor de texto é fixa para não depender do clima renderizado atrás.
+   O céu tem duas camadas: uma em CSS, sempre presente e dirigida pelos mesmos
+   dados, e uma em WebGL por cima quando o aparelho dá conta.
+   ========================================================================== */
+:root{
+  --ink:#F4F8FF;
+  --ink-2:#C2CFE6;
+  --ink-3:#8B9AB6;
+  --glass:rgba(9,15,29,.58);
+  --glass-2:rgba(9,15,29,.4);
+  --glass-3:rgba(9,15,29,.72);
+  --line:rgba(255,255,255,.13);
+  --line-soft:rgba(255,255,255,.07);
+  --hair:rgba(255,255,255,.22);
+  --accent:#7FD8FF;
+  --warm:#FFC46B;
+  --hot:#FF9A6B;
+  --cold:#8FB6FF;
+  --bad:#FF8A7A;
+  --ok:#7BE0A8;
+  --focus:#7FD8FF;
+  --font-sans:'Inter',system-ui,sans-serif;
+  --font-mono:'IBM Plex Mono',ui-monospace,monospace;
+  --shell:min(1140px,92vw);
+  --ease:cubic-bezier(.2,.8,.2,1);
+  --r:16px;
+  /* dirigidos pelos dados recebidos */
+  --sky-top:#0C1B38; --sky-mid:#16305A; --sky-bot:#25457A;
+  --sun-x:70%; --sun-y:26%; --sun-color:#FFD9A0;
+  --cover:.2; --precip:0; --stars:0; --haze:.12;
+}
+*,*::before,*::after{box-sizing:border-box;}
+html{overflow-x:clip;-webkit-text-size-adjust:100%;}
+body{margin:0;min-height:100svh;background:#0A1020;color:var(--ink);
+  font-family:var(--font-sans);line-height:1.55;-webkit-font-smoothing:antialiased;overflow-x:clip;}
+img{max-width:100%;display:block;}
+a{color:inherit;}
+button,input,select{font:inherit;color:inherit;}
+:focus-visible{outline:2px solid var(--focus);outline-offset:3px;border-radius:8px;}
+h1,h2,h3{margin:0;letter-spacing:-.03em;line-height:1.12;font-weight:500;}
+p{margin:0;}
+::-webkit-scrollbar{width:10px;height:8px;}
+::-webkit-scrollbar-track{background:transparent;}
+::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:99px;}
+::selection{background:var(--accent);color:#08111F;}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;}
+.skip{position:absolute;left:-9999px;top:0;z-index:999;background:var(--accent);color:#08111F;padding:.7rem 1.2rem;font-weight:600;}
+.skip:focus{left:0;}
+.mono{font-family:var(--font-mono);font-size:.66rem;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3);}
+.spacer{flex:1;}
+
+/* ==========================================================================
+   CÉU — camada CSS dirigida pelos dados, com o WebGL por cima quando existe.
+   ========================================================================== */
+.sky{position:fixed;inset:0;z-index:0;overflow:hidden;
+  background:linear-gradient(180deg,var(--sky-top) 0%,var(--sky-mid) 46%,var(--sky-bot) 100%);
+  transition:background 1.6s var(--ease);}
+.sky__canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity 1.2s var(--ease);}
+.sky[data-scene="ok"] .sky__canvas{opacity:1;}
+.sky[data-scene="ok"] .sky__css{opacity:0;}
+.sky__css{position:absolute;inset:0;transition:opacity 1.2s var(--ease);}
+
+/* estrelas: dois campos de pontos de tamanhos diferentes */
+.sky__stars{position:absolute;inset:0;opacity:var(--stars);transition:opacity 1.6s var(--ease);
+  background-image:
+    radial-gradient(1.4px 1.4px at 12% 18%,#fff,transparent),
+    radial-gradient(1.2px 1.2px at 32% 9%,#fff,transparent),
+    radial-gradient(1.6px 1.6px at 54% 22%,#fff,transparent),
+    radial-gradient(1.1px 1.1px at 71% 12%,#fff,transparent),
+    radial-gradient(1.5px 1.5px at 86% 27%,#fff,transparent),
+    radial-gradient(1.2px 1.2px at 22% 38%,#fff,transparent),
+    radial-gradient(1.3px 1.3px at 44% 44%,#fff,transparent),
+    radial-gradient(1.1px 1.1px at 63% 34%,#fff,transparent),
+    radial-gradient(1.4px 1.4px at 91% 47%,#fff,transparent),
+    radial-gradient(1px 1px at 8% 52%,#fff,transparent),
+    radial-gradient(1px 1px at 38% 62%,#fff,transparent),
+    radial-gradient(1.2px 1.2px at 78% 58%,#fff,transparent);
+  background-size:520px 520px;background-repeat:repeat;
+  animation:twinkle 6s ease-in-out infinite alternate;}
+/* Segunda camada, em outra escala: o campo deixa de ter padrão visível. */
+.sky__stars::after{content:"";position:absolute;inset:0;
+  background-image:inherit;background-size:270px 330px;background-repeat:repeat;opacity:.55;
+  transform:translate(40px,25px) scale(1.02);}
+@keyframes twinkle{from{filter:brightness(.75);}to{filter:brightness(1.15);}}
+
+/* halo do corpo celeste, posicionado pela altura do sol */
+.sky__sun{position:absolute;left:var(--sun-x);top:var(--sun-y);width:min(58vw,520px);aspect-ratio:1;
+  transform:translate(-50%,-50%);pointer-events:none;
+  background:radial-gradient(circle,var(--sun-color) 0%,color-mix(in srgb,var(--sun-color) 45%,transparent) 12%,transparent 58%);
+  opacity:calc(1 - var(--cover) * .72);transition:left 1.6s var(--ease),top 1.6s var(--ease),opacity 1.6s var(--ease);
+  filter:blur(2px);}
+.sky__sun::after{content:"";position:absolute;inset:44%;border-radius:50%;background:var(--sun-color);
+  box-shadow:0 0 60px 20px color-mix(in srgb,var(--sun-color) 60%,transparent);}
+
+/* nuvens: manchas difusas em duas velocidades */
+.sky__clouds{position:absolute;inset:-10% -20%;opacity:var(--cover);transition:opacity 1.6s var(--ease);
+  background:
+    radial-gradient(38% 22% at 18% 30%,rgba(255,255,255,.5),transparent 70%),
+    radial-gradient(30% 18% at 44% 22%,rgba(255,255,255,.42),transparent 72%),
+    radial-gradient(44% 24% at 74% 34%,rgba(255,255,255,.46),transparent 70%),
+    radial-gradient(26% 16% at 92% 20%,rgba(255,255,255,.35),transparent 72%);
+  filter:blur(14px);animation:drift 90s linear infinite;}
+.sky__clouds--low{inset:-6% -25%;opacity:calc(var(--cover) * .75);filter:blur(22px);
+  animation-duration:150s;animation-direction:reverse;
+  background:
+    radial-gradient(46% 20% at 30% 52%,rgba(226,235,250,.5),transparent 72%),
+    radial-gradient(38% 18% at 66% 62%,rgba(226,235,250,.42),transparent 74%),
+    radial-gradient(30% 14% at 12% 68%,rgba(226,235,250,.36),transparent 74%);}
+@keyframes drift{from{transform:translateX(-4%);}to{transform:translateX(4%);}}
+
+/* precipitação: fios inclinados pelo vento, ou flocos quando é neve */
+.sky__precip{position:absolute;inset:-25%;opacity:var(--precip);transition:opacity 1.2s var(--ease);
+  background-image:repeating-linear-gradient(var(--slant,16deg),
+    rgba(198,232,255,.34) 0 1px,transparent 1px 6px,rgba(198,232,255,.16) 6px 7px,transparent 7px 15px);
+  background-size:auto 260px;animation:fall .55s linear infinite;
+  mask-image:linear-gradient(180deg,#000 0%,rgba(0,0,0,.55) 55%,transparent 100%);
+  -webkit-mask-image:linear-gradient(180deg,#000 0%,rgba(0,0,0,.55) 55%,transparent 100%);}
+.sky[data-precip="snow"] .sky__precip{
+  background-image:
+    radial-gradient(1.8px 1.8px at 12% 10%,#fff,transparent),
+    radial-gradient(2.2px 2.2px at 42% 26%,#fff,transparent),
+    radial-gradient(1.6px 1.6px at 68% 14%,#fff,transparent),
+    radial-gradient(2px 2px at 86% 32%,#fff,transparent),
+    radial-gradient(1.7px 1.7px at 26% 48%,#fff,transparent),
+    radial-gradient(2.1px 2.1px at 58% 62%,#fff,transparent);
+  background-size:auto 200px;animation-duration:5s;}
+@keyframes fall{to{background-position:14px 260px;}}
+@media (prefers-reduced-motion:reduce){
+  .sky__precip,.sky__clouds,.sky__stars{animation:none !important;}
+}
+/* névoa e vinheta: o mesmo papel do haze no shader */
+.sky__haze{position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(180deg,rgba(196,206,222,0) 30%,rgba(196,206,222,var(--haze)) 100%);
+  transition:background 1.6s var(--ease);}
+.sky::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:
+    radial-gradient(120% 80% at 50% 0%,transparent 40%,rgba(4,8,16,.55) 100%),
+    linear-gradient(180deg,rgba(5,9,18,.55) 0%,rgba(5,9,18,.1) 26%,rgba(5,9,18,.78) 100%);}
+/* relâmpago: só a tempestade acende */
+.sky__flash{position:absolute;inset:0;background:#DCE9FF;opacity:0;pointer-events:none;}
+.sky[data-storm="true"] .sky__flash{animation:flash 7s steps(1) infinite;}
+@keyframes flash{0%,94%{opacity:0;}95%{opacity:.34;}96%{opacity:0;}97%{opacity:.22;}98%,100%{opacity:0;}}
+
+.page{position:relative;z-index:1;min-height:100svh;display:flex;flex-direction:column;}
+.shell{width:var(--shell);margin-inline:auto;}
+
+/* ---------- topo ------------------------------------------------------------ */
+.masthead{display:flex;justify-content:space-between;align-items:center;gap:1rem;
+  flex-wrap:wrap;padding:1.5rem 0 1.15rem;}
+.mark{display:flex;align-items:center;gap:.65rem;}
+.mark i{width:10px;height:10px;border-radius:999px;background:var(--accent);
+  box-shadow:0 0 14px 3px var(--accent);display:block;flex:none;animation:pulse 3.5s ease-in-out infinite;}
+@keyframes pulse{50%{opacity:.45;transform:scale(.86);}}
+.mark h1{font-size:1rem;letter-spacing:.22em;text-transform:uppercase;font-family:var(--font-mono);font-weight:500;}
+.masthead__right{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;justify-content:flex-end;}
+.clock{font-family:var(--font-mono);font-size:.72rem;color:var(--ink-2);text-align:right;line-height:1.6;
+  text-shadow:0 1px 10px rgba(4,8,16,.85);}
+.units{display:inline-flex;padding:3px;gap:2px;background:var(--glass);border:1px solid var(--line);
+  border-radius:999px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);}
+.units button{border:0;background:transparent;cursor:pointer;border-radius:999px;padding:.3rem .7rem;
+  font-family:var(--font-mono);font-size:.68rem;color:var(--ink-3);transition:.2s var(--ease);}
+.units button[aria-pressed="true"]{background:var(--accent);color:#08111F;font-weight:600;}
+
+/* ---------- busca ----------------------------------------------------------- */
+.searchbar{position:relative;margin-bottom:1.35rem;}
+.searchrow{display:flex;gap:.5rem;flex-wrap:wrap;}
+.field{flex:1;min-width:230px;display:flex;align-items:center;gap:.65rem;
+  background:var(--glass);border:1px solid var(--line);border-radius:14px;
+  padding:.75rem .95rem;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  transition:border-color .25s,box-shadow .25s;}
+.field:focus-within{border-color:var(--accent);box-shadow:0 0 0 3.5px rgba(127,216,255,.14);}
+.field svg{width:17px;height:17px;color:var(--ink-3);flex:none;}
+.field input{flex:1;border:0;background:none;outline:none;font-size:.95rem;min-width:0;}
+.field input::placeholder{color:var(--ink-3);}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:.45rem;cursor:pointer;
+  border:1px solid var(--line);background:var(--glass);color:var(--ink);border-radius:14px;
+  padding:.75rem 1.05rem;font-size:.86rem;font-weight:500;
+  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  transition:border-color .2s,background .2s,transform .15s var(--ease);}
+.btn:hover:not(:disabled){border-color:var(--accent);transform:translateY(-1px);}
+.btn:active:not(:disabled){transform:translateY(0);}
+.btn:disabled{opacity:.5;cursor:progress;}
+.btn--accent{background:linear-gradient(180deg,#A7E5FF,var(--accent));border-color:transparent;color:#08111F;font-weight:650;
+  box-shadow:0 10px 26px -14px rgba(127,216,255,.9),inset 0 1px 0 rgba(255,255,255,.5);}
+.btn--accent:hover:not(:disabled){filter:brightness(1.06);border-color:transparent;}
+.btn svg{width:16px;height:16px;}
+
+.suggestions{position:absolute;top:calc(100% + .45rem);left:0;right:0;z-index:20;
+  background:rgba(8,14,26,.96);border:1px solid var(--line);border-radius:14px;
+  overflow:hidden;backdrop-filter:blur(20px);box-shadow:0 30px 70px rgba(0,0,0,.6);}
+.suggestions[hidden]{display:none;}
+.suggestion{display:flex;justify-content:space-between;gap:1rem;padding:.75rem .95rem;
+  width:100%;background:none;border:0;text-align:left;cursor:pointer;
+  border-bottom:1px solid var(--line-soft);transition:background .18s;}
+.suggestion:last-child{border-bottom:0;}
+.suggestion:hover,.suggestion[aria-selected="true"]{background:rgba(127,216,255,.15);}
+.suggestion .n{font-size:.92rem;}
+.suggestion .r{font-size:.76rem;color:var(--ink-3);}
+
+.favs{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.75rem;align-items:center;}
+.fav{display:inline-flex;align-items:center;gap:.4rem;border:1px solid var(--line);
+  background:var(--glass-2);border-radius:999px;padding:.28rem .4rem .28rem .75rem;font-size:.78rem;
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);cursor:pointer;
+  transition:border-color .2s,background .2s;}
+.fav:hover{border-color:var(--accent);}
+.fav b{font-weight:500;}
+.fav button{background:none;border:0;cursor:pointer;color:var(--ink-3);padding:.1rem;line-height:0;
+  display:grid;place-items:center;border-radius:999px;}
+.fav button svg{width:12px;height:12px;}
+.fav button:hover{color:var(--bad);}
+
+.status{font-family:var(--font-mono);font-size:.72rem;color:var(--ink-2);margin-top:.8rem;
+  text-shadow:0 1px 10px rgba(4,8,16,.85);
+  display:flex;align-items:center;gap:.5rem;min-height:1.4em;}
+.status[data-kind="error"]{color:var(--bad);}
+.status .spin{width:11px;height:11px;border-radius:999px;border:2px solid rgba(255,255,255,.22);
+  border-top-color:var(--accent);animation:spin .7s linear infinite;display:none;flex:none;}
+.status[data-kind="loading"] .spin{display:block;}
+@keyframes spin{to{transform:rotate(360deg);}}
+@media (prefers-reduced-motion:reduce){.status .spin{animation-duration:2s;}}
+
+/* ---------- conteúdo --------------------------------------------------------- */
+main{flex:1;padding-bottom:3rem;}
+.content{display:grid;gap:1rem;opacity:0;transform:translateY(16px);
+  transition:opacity .7s ease,transform .7s var(--ease);}
+.content[data-ready="true"]{opacity:1;transform:none;}
+.empty-state{text-align:center;padding:5rem 1rem;color:var(--ink-2);}
+.empty-state h2{font-size:1.5rem;margin-bottom:.75rem;}
+
+.card{background:var(--glass);border:1px solid var(--line);border-radius:var(--r);
+  backdrop-filter:blur(18px) saturate(1.25);-webkit-backdrop-filter:blur(18px) saturate(1.25);
+  padding:1.4rem;min-width:0;position:relative;overflow:hidden;
+  box-shadow:0 24px 60px -40px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.06);}
+/* Itens de grid têm min-width:auto por padrão: sem isto a faixa horária,
+   que é uma lista rolável, estica o card para além da coluna. */
+.grid-2>*,.grid-3>*,.now>*,.content>*{min-width:0;}
+.card--soft{background:var(--glass-2);}
+.card h3{font-size:.92rem;margin-bottom:1rem;display:flex;align-items:center;justify-content:space-between;gap:1rem;}
+.card h3 span{font-family:var(--font-mono);font-size:.64rem;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);}
+
+.now{display:grid;gap:1.5rem;grid-template-columns:1fr;align-items:center;}
+@media (min-width:820px){.now{grid-template-columns:1.05fr .95fr;}}
+.now__place{display:flex;align-items:baseline;gap:.65rem;flex-wrap:wrap;}
+.now__place h2{font-size:clamp(1.5rem,4vw,2.1rem);font-weight:500;}
+.now__place span{color:var(--ink-3);font-size:.84rem;}
+.now__temp{display:flex;align-items:flex-start;gap:1.1rem;margin-top:.85rem;}
+.now__temp > b{font-size:clamp(3.8rem,13vw,5.6rem);font-weight:200;letter-spacing:-.055em;line-height:.88;
+  background:linear-gradient(170deg,#fff,var(--ink-2));-webkit-background-clip:text;background-clip:text;color:transparent;}
+.now__cond{display:flex;align-items:center;gap:.6rem;margin-top:.3rem;font-size:1.02rem;}
+.now__cond svg{width:28px;height:28px;flex:none;}
+.now__sub{color:var(--ink-2);font-size:.84rem;margin-top:.55rem;}
+.now__sub b{font-weight:500;color:var(--ink);}
+.range{display:flex;align-items:center;gap:.55rem;margin-top:.8rem;font-family:var(--font-mono);font-size:.78rem;}
+.range__track{flex:1;max-width:190px;height:5px;border-radius:99px;position:relative;
+  background:linear-gradient(90deg,var(--cold),var(--warm),var(--hot));opacity:.9;}
+.range__dot{position:absolute;top:50%;width:11px;height:11px;border-radius:99px;background:#fff;
+  transform:translate(-50%,-50%);box-shadow:0 0 0 3px rgba(9,15,29,.75);}
+
+/* arco solar */
+.sunarc{display:grid;gap:.4rem;}
+.sunarc svg{width:100%;height:auto;overflow:visible;}
+.sunarc__row{display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:.7rem;color:var(--ink-3);}
+.sunarc__row b{color:var(--ink-2);font-weight:400;}
+
+.metrics{display:grid;grid-template-columns:repeat(2,1fr);gap:1px;background:var(--line-soft);
+  border:1px solid var(--line-soft);border-radius:13px;overflow:hidden;}
+@media (min-width:520px){.metrics{grid-template-columns:repeat(3,1fr);}}
+.metric{background:rgba(7,12,24,.55);padding:.9rem 1rem;position:relative;}
+.metric .k{font-family:var(--font-mono);font-size:.6rem;letter-spacing:.13em;text-transform:uppercase;color:var(--ink-3);}
+.metric .v{font-size:1.28rem;font-weight:400;margin-top:.22rem;font-variant-numeric:tabular-nums;}
+.metric .v small{font-size:.7rem;color:var(--ink-3);margin-left:.2rem;}
+.metric .x{font-size:.68rem;color:var(--ink-3);margin-top:.1rem;}
+
+/* rosa dos ventos */
+.compass{display:flex;align-items:center;gap:.9rem;}
+.compass svg{width:74px;height:74px;flex:none;}
+.compass__txt b{font-size:1.3rem;font-weight:400;font-variant-numeric:tabular-nums;}
+.compass__txt small{font-size:.7rem;color:var(--ink-3);margin-left:.2rem;}
+.compass__txt div{font-size:.74rem;color:var(--ink-3);margin-top:.15rem;}
+
+/* medidor linear (UV, ar) */
+.gauge{display:grid;gap:.45rem;}
+.gauge__bar{height:7px;border-radius:99px;position:relative;overflow:visible;}
+.gauge__bar i{position:absolute;top:50%;width:13px;height:13px;border-radius:99px;background:#fff;
+  transform:translate(-50%,-50%);box-shadow:0 0 0 3px rgba(9,15,29,.8),0 2px 8px rgba(0,0,0,.5);
+  transition:left .8s var(--ease);}
+.gauge__row{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;}
+.gauge__row b{font-size:1.5rem;font-weight:300;font-variant-numeric:tabular-nums;}
+.gauge__row span{font-family:var(--font-mono);font-size:.68rem;letter-spacing:.1em;text-transform:uppercase;}
+.gauge__note{font-size:.76rem;color:var(--ink-2);}
+
+/* curva de 24 horas */
+.chart{position:relative;}
+.chart svg{width:100%;height:auto;display:block;overflow:visible;}
+.chart__tip{position:absolute;pointer-events:none;background:rgba(6,11,22,.95);border:1px solid var(--line);
+  border-radius:9px;padding:.4rem .6rem;font-family:var(--font-mono);font-size:.68rem;white-space:nowrap;
+  transform:translate(-50%,-130%);opacity:0;transition:opacity .18s;box-shadow:0 10px 30px rgba(0,0,0,.5);}
+.chart__tip[data-on="true"]{opacity:1;}
+
+.hours{display:flex;gap:.55rem;overflow-x:auto;padding-bottom:.5rem;scroll-snap-type:x proximity;
+  scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.25) transparent;max-width:100%;margin-top:1rem;}
+.hours::-webkit-scrollbar{height:6px;}
+.hours::-webkit-scrollbar-thumb{background:rgba(255,255,255,.22);border-radius:99px;}
+.hour{flex:0 0 auto;width:74px;text-align:center;background:rgba(7,12,24,.5);
+  border:1px solid var(--line-soft);border-radius:12px;padding:.7rem .35rem;scroll-snap-align:start;
+  transition:border-color .2s,background .2s;}
+.hour:hover{border-color:var(--hair);}
+.hour.is-now{border-color:var(--accent);background:rgba(127,216,255,.14);}
+.hour .t{font-family:var(--font-mono);font-size:.66rem;color:var(--ink-3);}
+.hour .i{margin:.35rem auto;}
+.hour .i svg{width:24px;height:24px;margin:0 auto;}
+.hour .d{font-size:.98rem;font-weight:500;}
+.hour .r{font-size:.64rem;color:var(--accent);margin-top:.15rem;}
+
+.day{display:grid;grid-template-columns:70px 28px 1fr auto;gap:.7rem;align-items:center;
+  padding:.62rem 0;border-bottom:1px solid var(--line-soft);}
+.day:last-child{border-bottom:0;}
+.day .n{font-size:.86rem;}
+.day .n small{display:block;color:var(--ink-3);font-size:.66rem;font-family:var(--font-mono);}
+.day svg{width:22px;height:22px;}
+.track{height:6px;border-radius:999px;background:rgba(255,255,255,.09);position:relative;}
+.track i{position:absolute;top:0;bottom:0;border-radius:999px;
+  background:linear-gradient(90deg,var(--cold),var(--warm));}
+.track b{position:absolute;top:50%;width:8px;height:8px;border-radius:99px;background:#fff;
+  transform:translate(-50%,-50%);box-shadow:0 0 0 2px rgba(9,15,29,.8);}
+.day .r{font-family:var(--font-mono);font-size:.78rem;white-space:nowrap;font-variant-numeric:tabular-nums;}
+.day .r .lo{color:var(--ink-3);}
+
+.source{font-size:.74rem;color:var(--ink-2);text-align:center;padding:1.5rem 0 0;line-height:1.7;
+  text-shadow:0 1px 10px rgba(4,8,16,.85);}
+.source a{color:var(--ink-2);}
+.grid-2{display:grid;gap:1rem;grid-template-columns:1fr;align-items:start;}
+@media (min-width:900px){.grid-2{grid-template-columns:1.25fr 1fr;}}
+.grid-3{display:grid;gap:1rem;grid-template-columns:1fr;}
+@media (min-width:700px){.grid-3{grid-template-columns:repeat(2,1fr);}}
+@media (min-width:1000px){.grid-3{grid-template-columns:repeat(3,1fr);}}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important;}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Pular para o conteúdo</a>
+
+<div class="sky" id="sky" data-scene="css" data-precip="rain" data-storm="false" aria-hidden="true">
+  <div class="sky__css">
+    <span class="sky__stars"></span>
+    <span class="sky__sun"></span>
+    <span class="sky__clouds sky__clouds--low"></span>
+    <span class="sky__clouds"></span>
+    <span class="sky__precip"></span>
+    <span class="sky__haze"></span>
+    <span class="sky__flash"></span>
+  </div>
+  <canvas class="sky__canvas" id="sky-canvas" aria-hidden="true"></canvas>
+</div>
+
+<div class="page">
+  <header class="shell masthead">
+    <div class="mark">
+      <i aria-hidden="true"></i>
+      <h1>Estação</h1>
+    </div>
+    <div class="masthead__right">
+      <div class="units" role="group" aria-label="Unidades">
+        <button type="button" data-unit="c" aria-pressed="true">°C</button>
+        <button type="button" data-unit="f" aria-pressed="false">°F</button>
+      </div>
+      <p class="clock" id="clock"></p>
+    </div>
+  </header>
+
+  <div class="shell">
+    <div class="searchbar">
+      <div class="searchrow">
+        <label class="field">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <span class="sr-only">Buscar cidade</span>
+          <input id="city-input" type="search" placeholder="Buscar cidade — ex.: Belo Horizonte, Lisboa, Tóquio"
+                 autocomplete="off" role="combobox" aria-expanded="false" aria-controls="suggestions" aria-autocomplete="list">
+        </label>
+        <button type="button" class="btn btn--accent" id="search-btn">Buscar</button>
+        <button type="button" class="btn" id="geo-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-6 8-12a8 8 0 1 0-16 0c0 6 8 12 8 12Z"/><circle cx="12" cy="10" r="3"/></svg>
+          Minha localização
+        </button>
+      </div>
+      <div class="suggestions" id="suggestions" role="listbox" aria-label="Cidades encontradas" hidden></div>
+      <div class="favs" id="favs" aria-label="Cidades salvas"></div>
+      <p class="status" id="status" role="status" aria-live="polite"><i class="spin" aria-hidden="true"></i><span>Carregando…</span></p>
+    </div>
+  </div>
+
+  <main id="main" class="shell">
+    <div class="empty-state" id="empty">
+      <h2>Nenhuma cidade carregada ainda</h2>
+      <p>Busque uma cidade acima ou use a sua localização para começar.</p>
+    </div>
+
+    <div class="content" id="content" data-ready="false">
+
+      <!-- ===== AGORA ===== -->
+      <section class="card">
+        <h2 class="sr-only">Condições atuais</h2>
+        <div class="now">
+          <div>
+            <div class="now__place">
+              <h2 id="city">—</h2>
+              <span id="region"></span>
+              <button type="button" class="btn" id="fav-btn" style="padding:.32rem .6rem;font-size:.72rem;border-radius:999px">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.6 5.6 6.4.8-4.7 4.3 1.3 6.3L12 17l-5.6 3 1.3-6.3L3 9.4l6.4-.8z"/></svg>
+                <span id="fav-btn-label">salvar</span>
+              </button>
+            </div>
+            <div class="now__temp">
+              <b id="temp">—</b>
+              <div>
+                <div class="now__cond"><span id="cond-icon"></span><span id="cond-text">—</span></div>
+                <p class="now__sub">sensação de <b id="feels">—</b></p>
+                <div class="range">
+                  <span class="lo" id="mint">—</span>
+                  <span class="range__track"><i class="range__dot" id="range-dot" style="left:50%"></i></span>
+                  <span id="maxt">—</span>
+                </div>
+                <p class="now__sub" style="font-size:.76rem">atualizado às <span id="updated">—</span> · <span id="coords"></span></p>
+              </div>
+            </div>
+          </div>
+
+          <div class="sunarc">
+            <div id="sun-arc"></div>
+            <div class="sunarc__row">
+              <span>nascer <b id="sunrise">—</b></span>
+              <span id="daylen"></span>
+              <span>pôr <b id="sunset">—</b></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="metrics" style="margin-top:1.35rem">
+          <div class="metric"><div class="k">Umidade</div><div class="v" id="humidity">—</div><div class="x" id="dew"></div></div>
+          <div class="metric"><div class="k">Pressão</div><div class="v" id="pressure">—</div><div class="x" id="pressure-x"></div></div>
+          <div class="metric"><div class="k">Nuvens</div><div class="v" id="cloud">—</div><div class="x" id="cloud-x"></div></div>
+          <div class="metric"><div class="k">Rajadas</div><div class="v" id="gust">—</div><div class="x">pico do momento</div></div>
+          <div class="metric"><div class="k">Chuva agora</div><div class="v" id="precip-now">—</div><div class="x" id="precip-x"></div></div>
+          <div class="metric"><div class="k">Chuva hoje</div><div class="v" id="precip-day">—</div><div class="x" id="precip-day-x"></div></div>
+        </div>
+
+        <p class="mono" id="scene-caption" style="margin-top:1.25rem;text-transform:none;letter-spacing:.02em;font-size:.75rem"></p>
+      </section>
+
+      <!-- ===== VENTO, UV, AR ===== -->
+      <div class="grid-3">
+        <section class="card">
+          <h3>Vento <span id="wind-scale"></span></h3>
+          <div class="compass">
+            <div id="compass"></div>
+            <div class="compass__txt">
+              <b id="wind">—</b><small id="wind-unit">km/h</small>
+              <div id="wind-dir">—</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>Índice UV <span>máximo do dia</span></h3>
+          <div class="gauge">
+            <div class="gauge__row"><b id="uv">—</b><span id="uv-label">—</span></div>
+            <div class="gauge__bar" id="uv-bar" style="background:linear-gradient(90deg,#7BE0A8 0%,#F5D95E 27%,#FFA24B 45%,#FF7A6B 64%,#C08BFF 100%)">
+              <i id="uv-dot" style="left:0%"></i>
+            </div>
+            <p class="gauge__note" id="uv-note">—</p>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>Qualidade do ar <span id="aqi-src">índice europeu</span></h3>
+          <div class="gauge">
+            <div class="gauge__row"><b id="aqi">—</b><span id="aqi-label">—</span></div>
+            <div class="gauge__bar" id="aqi-bar" style="background:linear-gradient(90deg,#7BE0A8 0%,#C6E06B 20%,#F5D95E 40%,#FFA24B 60%,#FF7A6B 80%,#C08BFF 100%)">
+              <i id="aqi-dot" style="left:0%"></i>
+            </div>
+            <p class="gauge__note" id="aqi-note">—</p>
+          </div>
+        </section>
+      </div>
+
+      <!-- ===== 24 HORAS + 8 DIAS ===== -->
+      <div class="grid-2">
+        <section class="card">
+          <h3>Próximas 24 horas <span>hora local</span></h3>
+          <div class="chart" id="chart-wrap">
+            <div id="chart"></div>
+            <div class="chart__tip" id="chart-tip" data-on="false"></div>
+          </div>
+          <div class="hours" id="hours" tabindex="0" aria-label="Previsão hora a hora, role horizontalmente"></div>
+        </section>
+
+        <section class="card">
+          <h3>Oito dias <span>mín / máx</span></h3>
+          <div id="days"></div>
+          <p class="mono" style="margin-top:.9rem;text-transform:none;letter-spacing:.02em;font-size:.72rem" id="days-note"></p>
+        </section>
+      </div>
+
+      <p class="source">
+        Dados de <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> —
+        previsão, geocodificação e qualidade do ar.
+        A atmosfera de fundo representa o que a API devolveu: condição, cobertura de nuvens, vento e
+        horário local do lugar consultado. Nenhum valor é estimado pelo próprio site.
+      </p>
+    </div>
+  </main>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+window.__THREE = null;
+try { window.__THREE = { THREE: await import('three') }; }
+catch (err) { console.warn('Cena atmosférica: Three.js indisponível, o céu em CSS assume.', err && err.message); }
+/* ==========================================================================
+   RUNTIME — governa custo de qualquer cena animada.
+   Regras obrigatórias: DPR limitado, qualidade reduzida no mobile,
+   IntersectionObserver, pausa fora da viewport, pausa em document.hidden,
+   prefers-reduced-motion, saveData, cancelamento de RAF e liberação de WebGL.
+   ========================================================================== */
+const RT = (() => {
+  const mq = (q) => (typeof matchMedia === 'function' ? matchMedia(q) : { matches: false, addEventListener() {} });
+  const reducedQuery = mq('(prefers-reduced-motion: reduce)');
+  const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection || null;
+
+  const state = {
+    reduced: reducedQuery.matches,
+    saveData: !!(conn && conn.saveData),
+    lowPower:
+      !!(conn && conn.saveData) ||
+      (!!navigator.deviceMemory && navigator.deviceMemory <= 4) ||
+      (!!navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4),
+    coarse: mq('(pointer: coarse)').matches,
+    narrow: mq('(max-width: 767px)').matches
+  };
+
+  const listeners = new Set();
+  const sync = () => {
+    state.reduced = reducedQuery.matches;
+    state.narrow = mq('(max-width: 767px)').matches;
+    listeners.forEach((fn) => { try { fn(state); } catch (e) { /* um ouvinte quebrado não derruba os outros */ } });
+  };
+  if (reducedQuery.addEventListener) reducedQuery.addEventListener('change', sync);
+  addEventListener('resize', sync, { passive: true });
+
+  /** Teto de devicePixelRatio: telas densas custam o quadrado do que mostram. */
+  function dpr(max) {
+    const cap = state.lowPower ? Math.min(1.25, max || 2) : (max || 2);
+    return Math.min(devicePixelRatio || 1, cap);
+  }
+
+  /**
+   * Prende um laço de animação a um elemento. O laço só roda quando o
+   * elemento está visível, a aba está em primeiro plano e a cena não foi
+   * destruída. `onFrame(dtSeconds, elapsedSeconds)`.
+   */
+  function loop(host, onFrame, opts = {}) {
+    const { rootMargin = '120px', autoStart = true, onVisibility = null } = opts;
+    let raf = 0, last = 0, elapsed = 0, visible = false, alive = true, running = false;
+
+    const step = (now) => {
+      if (!alive) return;
+      raf = requestAnimationFrame(step);
+      const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
+      last = now;
+      elapsed += dt;
+      onFrame(dt, elapsed, now);
+    };
+
+    const start = () => {
+      if (!alive || running) return;
+      running = true; last = 0;
+      raf = requestAnimationFrame(step);
+    };
+    const stop = () => {
+      running = false;
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+    };
+    const evaluate = () => {
+      const should = alive && visible && !document.hidden;
+      if (should) start(); else stop();
+    };
+
+    const io = new IntersectionObserver((entries) => {
+      visible = entries[0] ? entries[0].isIntersecting : true;
+      if (onVisibility) onVisibility(visible);
+      evaluate();
+    }, { rootMargin, threshold: 0 });
+    io.observe(host);
+
+    const onVis = () => evaluate();
+    document.addEventListener('visibilitychange', onVis);
+
+    if (autoStart) evaluate();
+
+    return {
+      get visible() { return visible; },
+      get running() { return running; },
+      start, stop,
+      resume: evaluate,
+      destroy() {
+        alive = false; stop();
+        io.disconnect();
+        document.removeEventListener('visibilitychange', onVis);
+      }
+    };
+  }
+
+  /** Marca o host quando a cena não pôde ser desenhada; o CSS mostra o fallback. */
+  function fallback(host, why) {
+    if (!host) return;
+    host.dataset.scene = 'fallback';
+    host.dataset.reason = why || 'unsupported';
+  }
+
+  function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+
+  return { state, dpr, loop, fallback, onChange, mq };
+})();
+
+/* ==========================================================================
+   ESTAÇÃO — clima com atmosfera dirigida pelos dados recebidos.
+   Fonte: Open-Meteo (previsão, geocodificação e qualidade do ar).
+   Nenhum valor meteorológico é inventado: a cena lê o que a API devolveu.
+   ========================================================================== */
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/* ---------- ícones (SVG próprio, sem emoji) ------------------------------- */
+const ICONS = {
+  sun: (s) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="#FFC46B" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.4"/><path d="M12 2v2.4M12 19.6V22M4.2 4.2l1.7 1.7M18.1 18.1l1.7 1.7M2 12h2.4M19.6 12H22M4.2 19.8 5.9 18.1M18.1 5.9l1.7-1.7"/></svg>`,
+  moon: (s) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="#CBD9F5" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5Z"/></svg>`,
+  cloudSun: (s) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" aria-hidden="true"><circle cx="8.5" cy="8" r="3.2" stroke="#FFC46B" stroke-width="1.7"/><path d="M6 18.5h10.5a3.4 3.4 0 0 0 .4-6.78A5 5 0 0 0 7.2 13.6 3.4 3.4 0 0 0 6 18.5Z" fill="rgba(255,255,255,.12)" stroke="#B9C6DE" stroke-width="1.5"/></svg>`,
+  cloud: (s) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" aria-hidden="true"><path d="M6 18h11a3.5 3.5 0 0 0 .5-6.96A5.5 5.5 0 0 0 7 12.5 3.5 3.5 0 0 0 6 18Z" fill="rgba(255,255,255,.14)" stroke="#B9C6DE" stroke-width="1.5"/></svg>`,
+  fog: (s) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="#B9C6DE" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 9h16M3 13h18M5 17h14M7 21h10"/></svg>`,
+  rain: (s) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" aria-hidden="true"><path d="M6 13h11a3.5 3.5 0 0 0 .5-6.96A5.5 5.5 0 0 0 7 7.5 3.5 3.5 0 0 0 6 13Z" fill="rgba(255,255,255,.14)" stroke="#B9C6DE" stroke-width="1.5"/><path d="M8 16.5 7 20M12 16.5 11 20M16 16.5 15 20" stroke="#7FD8FF" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+  snow: (s) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" aria-hidden="true"><path d="M6 13h11a3.5 3.5 0 0 0 .5-6.96A5.5 5.5 0 0 0 7 7.5 3.5 3.5 0 0 0 6 13Z" fill="rgba(255,255,255,.14)" stroke="#B9C6DE" stroke-width="1.5"/><path d="M8 17.5v3.5M12 17.5v3.5M16 17.5v3.5M6.4 19.2l3.2-1.6M10.4 21.2l3.2-1.6M14.4 19.2l3.2-1.6" stroke="#DDF2FF" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+  storm: (s) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" aria-hidden="true"><path d="M6 12h11a3.5 3.5 0 0 0 .5-6.96A5.5 5.5 0 0 0 7 6.5 3.5 3.5 0 0 0 6 12Z" fill="rgba(255,255,255,.14)" stroke="#B9C6DE" stroke-width="1.5"/><path d="m13 13-3 5h3l-2 4" stroke="#FFC46B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+};
+
+/* Códigos WMO — texto, ícone e o preset que a atmosfera usa. */
+const WMO = {
+  0:  ['Céu limpo', 'sun', 'clear'],
+  1:  ['Predomínio de sol', 'sun', 'clear'],
+  2:  ['Parcialmente nublado', 'cloudSun', 'partly'],
+  3:  ['Nublado', 'cloud', 'overcast'],
+  45: ['Névoa', 'fog', 'fog'], 48: ['Névoa com geada', 'fog', 'fog'],
+  51: ['Garoa leve', 'rain', 'drizzle'], 53: ['Garoa', 'rain', 'drizzle'], 55: ['Garoa forte', 'rain', 'rain'],
+  56: ['Garoa congelante', 'rain', 'drizzle'], 57: ['Garoa congelante forte', 'rain', 'rain'],
+  61: ['Chuva leve', 'rain', 'drizzle'], 63: ['Chuva', 'rain', 'rain'], 65: ['Chuva forte', 'rain', 'heavyRain'],
+  66: ['Chuva congelante', 'rain', 'rain'], 67: ['Chuva congelante forte', 'rain', 'heavyRain'],
+  71: ['Neve leve', 'snow', 'snow'], 73: ['Neve', 'snow', 'snow'], 75: ['Neve forte', 'snow', 'heavySnow'],
+  77: ['Grãos de neve', 'snow', 'snow'],
+  80: ['Pancadas leves', 'rain', 'rain'], 81: ['Pancadas', 'rain', 'rain'], 82: ['Pancadas fortes', 'rain', 'heavyRain'],
+  85: ['Pancadas de neve', 'snow', 'snow'], 86: ['Pancadas de neve fortes', 'snow', 'heavySnow'],
+  95: ['Tempestade', 'storm', 'storm'], 96: ['Tempestade com granizo', 'storm', 'storm'], 99: ['Tempestade forte', 'storm', 'storm']
+};
+const codeInfo = (code) => WMO[code] || ['Condição indefinida', 'cloud', 'overcast'];
+
+const PRESETS = {
+  clear:      { cover: 0.06, precip: 0, haze: 0.10 },
+  partly:     { cover: 0.38, precip: 0, haze: 0.14 },
+  overcast:   { cover: 0.92, precip: 0, haze: 0.22 },
+  fog:        { cover: 0.65, precip: 0, haze: 0.72 },
+  drizzle:    { cover: 0.78, precip: 0.28, haze: 0.30, kind: 'rain' },
+  rain:       { cover: 0.90, precip: 0.60, haze: 0.34, kind: 'rain' },
+  heavyRain:  { cover: 1,    precip: 1,    haze: 0.42, kind: 'rain' },
+  snow:       { cover: 0.85, precip: 0.45, haze: 0.35, kind: 'snow' },
+  heavySnow:  { cover: 1,    precip: 0.85, haze: 0.50, kind: 'snow' },
+  storm:      { cover: 1,    precip: 0.90, haze: 0.40, kind: 'rain', storm: true }
+};
+
+/* ==========================================================================
+   CÉU EM CSS — a mesma leitura do shader, feita com variáveis.
+   Existe sempre: sem WebGL ela é a cena; com WebGL some por baixo dela.
+   ========================================================================== */
+const hex2rgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const rgb2hex = (c) => '#' + c.map((v) => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, '0')).join('');
+const mixc = (a, b, t) => hex2rgb(a).map((v, i) => v + (hex2rgb(b)[i] - v) * clamp(t, 0, 1));
+const mixHex = (a, b, t) => rgb2hex(mixc(a, b, t));
+
+function paintCssSky(s) {
+  const sky = $('sky');
+  const root = sky.style;
+  const e = s.sunElevation;                    // -1 (meia-noite) .. 1 (meio-dia)
+  const day = clamp((e + 0.12) / 0.5, 0, 1);
+  const dusk = Math.max(0, 1 - Math.abs(e) * 5.5);
+
+  // Mesma paleta do shader: noite -> nascer/pôr -> dia, dessaturada pela cobertura.
+  let top = mixHex('#08122A', '#1E4C93', day);
+  let mid = mixHex('#0F1E3C', '#4E86C9', day);
+  let bot = mixHex('#16213E', '#AECBEA', day);
+  top = mixHex(top, '#3A2A5E', dusk * 0.5);
+  mid = mixHex(mid, '#8A4E6E', dusk * 0.6);
+  bot = mixHex(bot, '#E99B62', dusk * 0.8);
+  top = mixHex(top, '#5D6875', s.cover * 0.45);
+  mid = mixHex(mid, '#5D6875', s.cover * 0.5);
+  bot = mixHex(bot, '#8E97A5', s.cover * 0.55);
+
+  root.setProperty('--sky-top', top);
+  root.setProperty('--sky-mid', mid);
+  root.setProperty('--sky-bot', bot);
+  // O corpo celeste caminha do nascente ao poente e sobe conforme a elevação.
+  root.setProperty('--sun-x', (8 + clamp(s.dayFraction, 0, 1) * 84).toFixed(1) + '%');
+  root.setProperty('--sun-y', (80 - clamp(Math.abs(e), 0, 1) * 62).toFixed(1) + '%');
+  root.setProperty('--sun-color', e < -0.02 ? '#DDE8FF' : mixHex('#FFD9A0', '#FF9A5C', dusk));
+  root.setProperty('--cover', s.cover.toFixed(2));
+  root.setProperty('--precip', s.precip.toFixed(2));
+  root.setProperty('--haze', (s.haze * 0.55).toFixed(2));
+  root.setProperty('--stars', clamp(-e * 2.2, 0, 1) * (1 - s.cover * 0.9));
+  root.setProperty('--slant', (10 + clamp(s.wind, 0, 70) / 3).toFixed(0) + 'deg');
+  sky.dataset.precip = s.kind || 'rain';
+  sky.dataset.storm = String(!!s.storm);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', top);
+}
+
+/* ==========================================================================
+   CENA ATMOSFÉRICA EM WEBGL — camada opcional por cima do céu em CSS.
+   Sol e lua posicionados pelo horário local do lugar consultado; nuvens com
+   cobertura proporcional ao código WMO; chuva e neve com densidade ligada à
+   intensidade; vento inclina as partículas e move as nuvens; névoa reduz a
+   visibilidade. Nada aqui é decorativo: cada parâmetro vem do dado recebido.
+   ========================================================================== */
+function buildSky(host, canvas) {
+  const T = window.__THREE;
+  if (!T) { RT.fallback(host, 'three-indisponivel'); return null; }
+  const { THREE } = T;
+
+  let renderer, scene, camera;
+  try {
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 400);
+    camera.position.set(0, 1.4, 8);
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false });
+    renderer.setPixelRatio(RT.dpr(RT.state.lowPower ? 1 : 1.5));
+    renderer.setSize(innerWidth, innerHeight, false);
+  } catch (e) { RT.fallback(host, 'webgl'); return null; }
+
+  const disposables = [];
+
+  /* --- domo do céu: gradiente dirigido pela altura do sol ---------------- */
+  const skyUniforms = {
+    uTop: { value: new THREE.Color(0x0C1B38) },
+    uMid: { value: new THREE.Color(0x2C4E82) },
+    uBottom: { value: new THREE.Color(0x87A9D8) },
+    uSunDir: { value: new THREE.Vector3(0.4, 0.4, -1).normalize() },
+    uSunColor: { value: new THREE.Color(0xFFD9A0) },
+    uSunStrength: { value: 0.7 },
+    uHaze: { value: 0.2 }
+  };
+  const skyGeo = new THREE.SphereGeometry(180, 32, 24);
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    uniforms: skyUniforms,
+    vertexShader: `
+      varying vec3 vDir;
+      void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+    fragmentShader: `
+      varying vec3 vDir;
+      uniform vec3 uTop, uMid, uBottom, uSunColor, uSunDir;
+      uniform float uSunStrength, uHaze;
+      void main(){
+        float h = clamp(vDir.y * 0.5 + 0.5, 0.0, 1.0);
+        vec3 col = mix(uBottom, uMid, smoothstep(0.35, 0.62, h));
+        col = mix(col, uTop, smoothstep(0.6, 0.98, h));
+        // Halo do sol: mais largo quando ele está baixo, como o céu real faz.
+        float d = max(dot(normalize(vDir), normalize(uSunDir)), 0.0);
+        col += uSunColor * pow(d, 24.0) * uSunStrength * 1.6;
+        col += uSunColor * pow(d, 3.0) * uSunStrength * 0.22;
+        col = mix(col, vec3(0.72,0.76,0.82), uHaze * (1.0 - h) * 0.9);
+        gl_FragColor = vec4(col, 1.0);
+      }`
+  });
+  const skyDome = new THREE.Mesh(skyGeo, skyMat);
+  scene.add(skyDome);
+  disposables.push(skyGeo, skyMat);
+
+  /* --- corpo celeste ------------------------------------------------------ */
+  const bodyGeo = new THREE.SphereGeometry(3.2, 20, 20);
+  const bodyMat = new THREE.MeshBasicMaterial({ color: 0xFFE9C4, transparent: true });
+  const body = new THREE.Mesh(bodyGeo, bodyMat);
+  scene.add(body);
+  disposables.push(bodyGeo, bodyMat);
+
+  /* --- estrelas (só aparecem à noite) ------------------------------------ */
+  const starCount = RT.state.lowPower ? 500 : 1400;
+  const starPos = new Float32Array(starCount * 3);
+  for (let i = 0; i < starCount; i++) {
+    const r = 150;
+    const th = Math.random() * Math.PI * 2;
+    const ph = Math.acos(Math.random());
+    starPos[i * 3] = r * Math.sin(ph) * Math.cos(th);
+    starPos[i * 3 + 1] = r * Math.cos(ph);
+    starPos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  const starMat = new THREE.PointsMaterial({ color: 0xFFFFFF, size: 0.75, transparent: true, opacity: 0, depthWrite: false });
+  const stars = new THREE.Points(starGeo, starMat);
+  scene.add(stars);
+  disposables.push(starGeo, starMat);
+
+  /* --- nuvens: camadas de planos com ruído ------------------------------- */
+  const CLOUD_LAYERS = RT.state.lowPower ? 5 : 9;
+  const cloudGeo = new THREE.PlaneGeometry(46, 22, 1, 1);
+  const clouds = [];
+  const cloudUniformsShared = { uCover: { value: 0.2 }, uTint: { value: new THREE.Color(0xFFFFFF) } };
+  for (let i = 0; i < CLOUD_LAYERS; i++) {
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      uniforms: {
+        uTime: { value: 0 }, uSeed: { value: i * 13.7 },
+        uCover: cloudUniformsShared.uCover, uTint: cloudUniformsShared.uTint,
+        uOpacity: { value: 0.5 }
+      },
+      vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: `
+        varying vec2 vUv;
+        uniform float uTime, uSeed, uCover, uOpacity;
+        uniform vec3 uTint;
+        float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+        float noise(vec2 p){
+          vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+          return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y);
+        }
+        float fbm(vec2 p){ float a=0.5,s=0.0; for(int k=0;k<5;k++){ s+=a*noise(p); p*=2.02; a*=0.5; } return s; }
+        void main(){
+          vec2 p = vUv * vec2(4.5,2.2) + vec2(uTime*0.02 + uSeed, uSeed*0.3);
+          float n = fbm(p);
+          // uCover empurra o limiar: 0 = céu limpo, 1 = totalmente encoberto.
+          float edge = mix(0.78, 0.24, clamp(uCover,0.0,1.0));
+          float a = smoothstep(edge, edge+0.22, n);
+          // Borda suave para o plano não aparecer como retângulo.
+          vec2 d = abs(vUv - 0.5) * 2.0;
+          a *= (1.0 - smoothstep(0.6,1.0,d.x)) * (1.0 - smoothstep(0.45,1.0,d.y));
+          gl_FragColor = vec4(uTint, a * uOpacity);
+        }`
+    });
+    const mesh = new THREE.Mesh(cloudGeo, mat);
+    mesh.position.set((Math.random() - 0.5) * 26, 7 + i * 1.55, -22 - i * 3.2);
+    mesh.rotation.x = -0.16;
+    scene.add(mesh);
+    clouds.push({ mesh, mat, drift: (i % 2 ? 1 : -1) * (0.4 + i * 0.06) });
+    disposables.push(mat);
+  }
+  disposables.push(cloudGeo);
+
+  /* --- precipitação ------------------------------------------------------- */
+  const MAX_DROPS = RT.state.lowPower ? 900 : 2600;
+  const dropPos = new Float32Array(MAX_DROPS * 3);
+  const dropSpeed = new Float32Array(MAX_DROPS);
+  for (let i = 0; i < MAX_DROPS; i++) {
+    dropPos[i * 3] = (Math.random() - 0.5) * 44;
+    dropPos[i * 3 + 1] = Math.random() * 34 - 6;
+    dropPos[i * 3 + 2] = (Math.random() - 0.5) * 34 - 6;
+    dropSpeed[i] = 0.6 + Math.random() * 0.6;
+  }
+  const dropGeo = new THREE.BufferGeometry();
+  dropGeo.setAttribute('position', new THREE.BufferAttribute(dropPos, 3));
+  dropGeo.setDrawRange(0, 0);
+  const dropMat = new THREE.PointsMaterial({ color: 0xBFE6FF, size: 0.12, transparent: true, opacity: 0.75, depthWrite: false });
+  const drops = new THREE.Points(dropGeo, dropMat);
+  scene.add(drops);
+  disposables.push(dropGeo, dropMat);
+
+  /* --- estado da cena ----------------------------------------------------- */
+  const state = {
+    sunElevation: 0.4,   // -1 (meia-noite) .. 1 (meio-dia)
+    cover: 0.2,
+    precip: 0,           // 0..1
+    kind: 'rain',        // rain | snow
+    wind: 0,             // km/h
+    haze: 0.15,
+    flash: 0
+  };
+  let lightning = 0;
+  let storming = false;
+
+  /** Recebe os dados reais e traduz em parâmetros da cena. */
+  function apply(data) {
+    state.cover = data.cover;
+    state.precip = data.precip;
+    state.haze = data.haze;
+    state.kind = data.kind || 'rain';
+    storming = !!data.storm;
+    state.wind = Math.max(0, data.wind || 0);
+    state.sunElevation = data.sunElevation;
+    dropMat.color.setHex(state.kind === 'snow' ? 0xFFFFFF : 0xBFE6FF);
+    dropMat.size = state.kind === 'snow' ? 0.2 : 0.12;
+    dropGeo.setDrawRange(0, Math.round(MAX_DROPS * state.precip));
+  }
+
+  const cTop = new THREE.Color(), cMid = new THREE.Color(), cBot = new THREE.Color(), cSun = new THREE.Color();
+
+  const engine = RT.loop(host, (dt, elapsed) => {
+    const e = state.sunElevation;               // -1..1
+    const day = Math.max(0, Math.min(1, (e + 0.12) / 0.5));
+    const dusk = Math.max(0, 1 - Math.abs(e) * 5.5);
+
+    // Paleta do céu por altura do sol: noite -> nascer/pôr -> dia.
+    cTop.setHex(0x08122A).lerp(new THREE.Color(0x1E4C93), day).lerp(new THREE.Color(0x3A2A5E), dusk * 0.5);
+    cMid.setHex(0x0F1E3C).lerp(new THREE.Color(0x4E86C9), day).lerp(new THREE.Color(0x8A4E6E), dusk * 0.6);
+    cBot.setHex(0x16213E).lerp(new THREE.Color(0xAECBEA), day).lerp(new THREE.Color(0xE99B62), dusk * 0.8);
+    // Encoberto tira a saturação do céu inteiro.
+    const grey = new THREE.Color(0x5D6875);
+    cTop.lerp(grey, state.cover * 0.45);
+    cMid.lerp(grey, state.cover * 0.5);
+    cBot.lerp(new THREE.Color(0x8E97A5), state.cover * 0.55);
+
+    skyUniforms.uTop.value.copy(cTop);
+    skyUniforms.uMid.value.copy(cMid);
+    skyUniforms.uBottom.value.copy(cBot);
+    skyUniforms.uHaze.value = state.haze;
+
+    const ang = e * Math.PI * 0.5;
+    const sunDir = new THREE.Vector3(Math.cos(ang - 0.5) * 0.7, Math.sin(ang), -Math.abs(Math.cos(ang)) - 0.35).normalize();
+    skyUniforms.uSunDir.value.copy(sunDir);
+    cSun.setHex(0xFFD9A0).lerp(new THREE.Color(0xFF9A5C), dusk);
+    skyUniforms.uSunColor.value.copy(cSun);
+    skyUniforms.uSunStrength.value = (0.25 + day * 0.8) * (1 - state.cover * 0.75);
+
+    body.position.copy(sunDir).multiplyScalar(90);
+    const isNight = e < -0.02;
+    bodyMat.color.setHex(isNight ? 0xE7EEFF : 0xFFE9C4);
+    bodyMat.opacity = (isNight ? 0.9 : 1) * (1 - state.cover * 0.85);
+    body.scale.setScalar(isNight ? 0.55 : 1);
+
+    starMat.opacity = Math.max(0, -e * 2.2) * (1 - state.cover * 0.9);
+    stars.rotation.y = RT.state.reduced ? 0 : elapsed * 0.004;
+
+    // Nuvens: cobertura vinda do código WMO, deriva pela velocidade do vento.
+    cloudUniformsShared.uCover.value += (state.cover - cloudUniformsShared.uCover.value) * 0.04;
+    cloudUniformsShared.uTint.value.setHex(0xFFFFFF)
+      .lerp(new THREE.Color(0x9BA6B8), state.cover * 0.55)
+      .lerp(new THREE.Color(0xFFC9A0), dusk * 0.5);
+    const windFactor = 0.25 + Math.min(state.wind, 60) / 40;
+    clouds.forEach((c) => {
+      c.mat.uniforms.uTime.value = RT.state.reduced ? c.mat.uniforms.uSeed.value : elapsed * windFactor;
+      if (!RT.state.reduced) {
+        c.mesh.position.x += c.drift * windFactor * dt * 1.4;
+        if (c.mesh.position.x > 26) c.mesh.position.x = -26;
+        if (c.mesh.position.x < -26) c.mesh.position.x = 26;
+      }
+      c.mat.uniforms.uOpacity.value = 0.34 + state.cover * 0.5;
+    });
+
+    // Precipitação: cai com inclinação proporcional ao vento.
+    const count = Math.round(MAX_DROPS * state.precip);
+    if (count > 0) {
+      const arr = dropGeo.attributes.position.array;
+      const fall = (state.kind === 'snow' ? 2.4 : 16) * (0.5 + state.precip);
+      const slant = Math.min(state.wind, 70) / 22;
+      for (let i = 0; i < count; i++) {
+        arr[i * 3 + 1] -= fall * dropSpeed[i] * dt;
+        arr[i * 3] += slant * dropSpeed[i] * dt * (state.kind === 'snow' ? 0.8 : 1.6);
+        if (state.kind === 'snow') arr[i * 3 + 2] += Math.sin(elapsed * 1.5 + i) * dt * 0.4;
+        if (arr[i * 3 + 1] < -6) {
+          arr[i * 3 + 1] = 26 + Math.random() * 6;
+          arr[i * 3] = (Math.random() - 0.5) * 44;
+        }
+        if (arr[i * 3] > 24) arr[i * 3] = -24;
+      }
+      dropGeo.attributes.position.needsUpdate = true;
+    }
+    dropGeo.setDrawRange(0, count);
+
+    // Relâmpago só quando o código WMO é de tempestade.
+    if (storming && !RT.state.reduced) {
+      lightning -= dt;
+      if (lightning < 0) { lightning = 2 + Math.random() * 5; state.flash = 1; }
+      state.flash *= 0.86;
+      if (state.flash > 0.02) {
+        skyUniforms.uTop.value.lerp(new THREE.Color(0xE8F0FF), state.flash * 0.6);
+        skyUniforms.uMid.value.lerp(new THREE.Color(0xE8F0FF), state.flash * 0.5);
+      }
+    }
+
+    camera.position.x = RT.state.reduced ? 0 : Math.sin(elapsed * 0.06) * 0.5;
+    camera.lookAt(0, 5, -30);
+    renderer.render(scene, camera);
+  }, { autoStart: true });
+
+  const onResize = () => {
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight, false);
+  };
+  addEventListener('resize', onResize, { passive: true });
+
+  host.dataset.scene = 'ok';
+
+  return {
+    apply,
+    destroy() {
+      engine.destroy();
+      removeEventListener('resize', onResize);
+      disposables.forEach((d) => { try { d.dispose(); } catch (e) {} });
+      try { renderer.dispose(); renderer.forceContextLoss(); } catch (e) {}
+    }
+  };
+}
+
+/* ==========================================================================
+   Unidades, favoritos e estado
+   ========================================================================== */
+const PREF_KEY = 'estacao_unidade_v1';
+const FAV_KEY = 'estacao_favoritos_v1';
+let sky = null;
+let unidade = 'c';
+let ultimo = null;          // { data, place } do último render, para trocar unidade sem refazer a consulta
+let searchTimer = null;
+let activeSuggestion = -1;
+let suggestions = [];
+
+const toF = (c) => c * 9 / 5 + 32;
+/** Temperatura na unidade escolhida, já arredondada. */
+const Tm = (c) => (c == null ? '—' : Math.round(unidade === 'f' ? toF(c) : c));
+/** Velocidade na unidade escolhida (o sistema inteiro acompanha a escolha). */
+const Vel = (kmh) => (kmh == null ? '—' : Math.round(unidade === 'f' ? kmh * 0.621371 : kmh));
+const velUnidade = () => (unidade === 'f' ? 'mph' : 'km/h');
+const grau = () => (unidade === 'f' ? '°F' : '°C');
+
+function getFavs() {
+  try { return JSON.parse(localStorage.getItem(FAV_KEY) || '[]'); } catch (e) { return []; }
+}
+function setFavs(list) {
+  try { localStorage.setItem(FAV_KEY, JSON.stringify(list.slice(0, 8))); } catch (e) {}
+}
+const mesmaCidade = (a, b) => a && b && Math.abs(a.lat - b.lat) < 0.05 && Math.abs(a.lon - b.lon) < 0.05;
+
+function renderFavs() {
+  const favs = getFavs();
+  const box = $('favs');
+  if (!favs.length) { box.innerHTML = ''; return; }
+  box.innerHTML = '<span class="mono">salvas</span>' + favs.map((f, i) => `
+    <span class="fav" data-i="${i}" role="button" tabindex="0">
+      <b>${f.name}</b>
+      <button type="button" data-rm="${i}" aria-label="Remover ${f.name} das salvas">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </span>`).join('');
+}
+function syncFavButton() {
+  const favs = getFavs();
+  const atual = ultimo && ultimo.place;
+  const salvo = atual && favs.some((f) => mesmaCidade(f, atual));
+  $('fav-btn-label').textContent = salvo ? 'salva' : 'salvar';
+  $('fav-btn').setAttribute('aria-pressed', String(!!salvo));
+}
+
+/* ==========================================================================
+   Peças gráficas — todas desenhadas a partir do dado recebido
+   ========================================================================== */
+
+/** Arco do sol: o trecho percorrido fica sólido, o que falta fica pontilhado. */
+function sunArcSVG(frac, isNight) {
+  const w = 300, h = 108, pad = 16, base = h - 18;
+  const P0 = [pad, base], P1 = [w / 2, -20], P2 = [w - pad, base];
+  const t = clamp(frac, 0, 1);
+  const bez = (a, b, c) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * b + t * t * c;
+  const x = bez(P0[0], P1[0], P2[0]);
+  const y = bez(P0[1], P1[1], P2[1]);
+  const d = `M ${P0[0]} ${P0[1]} Q ${P1[0]} ${P1[1]} ${P2[0]} ${P2[1]}`;
+  const cor = isNight ? '#CBD9F5' : '#FFC46B';
+  return `
+  <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Trajeto do sol no dia">
+    <defs>
+      <linearGradient id="arcg" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="#FFC46B" stop-opacity=".25"/>
+        <stop offset="50%" stop-color="#FFC46B" stop-opacity=".9"/>
+        <stop offset="100%" stop-color="#FFC46B" stop-opacity=".25"/>
+      </linearGradient>
+    </defs>
+    <line x1="${pad - 6}" y1="${base}" x2="${w - pad + 6}" y2="${base}" stroke="rgba(255,255,255,.18)" stroke-width="1"/>
+    <path d="${d}" fill="none" stroke="rgba(255,255,255,.16)" stroke-width="1.5" stroke-dasharray="3 5"/>
+    <path d="${d}" fill="none" stroke="url(#arcg)" stroke-width="2" pathLength="1"
+          stroke-dasharray="${t.toFixed(3)} 1" stroke-linecap="round"/>
+    ${isNight ? '' : `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="12" fill="${cor}" opacity=".18"/>`}
+    <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.5" fill="${cor}"/>
+    <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.5" fill="none" stroke="rgba(9,15,29,.7)" stroke-width="1.5"/>
+  </svg>`;
+}
+
+const ROSA = ['N', 'NNE', 'NE', 'ENE', 'L', 'ESE', 'SE', 'SSE', 'S', 'SSO', 'SO', 'OSO', 'O', 'ONO', 'NO', 'NNO'];
+const cardeal = (g) => ROSA[Math.round(((g % 360) + 360) % 360 / 22.5) % 16];
+/** Escala Beaufort resumida: dá sentido ao número em km/h. */
+function beaufort(kmh) {
+  const t = [[1, 'calmaria'], [6, 'aragem'], [12, 'brisa leve'], [20, 'brisa fraca'], [29, 'brisa moderada'],
+    [39, 'brisa forte'], [50, 'vento forte'], [62, 'ventania'], [75, 'ventania forte'], [89, 'tempestade'],
+    [103, 'tempestade violenta'], [118, 'furacão']];
+  for (const [lim, nome] of t) if (kmh < lim) return nome;
+  return 'furacão';
+}
+
+/** Rosa dos ventos: a seta aponta para onde o vento vai; o texto diz de onde vem. */
+function compassSVG(dir, kmh) {
+  const ang = ((dir || 0) + 180) % 360;      // convenção: a direção informada é a de origem
+  const forca = clamp(kmh / 60, 0.15, 1);
+  return `
+  <svg viewBox="0 0 80 80" role="img" aria-label="Direção do vento">
+    <circle cx="40" cy="40" r="31" fill="rgba(255,255,255,.04)" stroke="rgba(255,255,255,.16)" stroke-width="1"/>
+    <circle cx="40" cy="40" r="23" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="1" stroke-dasharray="2 4"/>
+    ${[0, 90, 180, 270].map((a) => `<line x1="40" y1="7" x2="40" y2="13" stroke="rgba(255,255,255,.35)" stroke-width="1.5" transform="rotate(${a} 40 40)"/>`).join('')}
+    ${[45, 135, 225, 315].map((a) => `<line x1="40" y1="8" x2="40" y2="11" stroke="rgba(255,255,255,.18)" stroke-width="1" transform="rotate(${a} 40 40)"/>`).join('')}
+    <text x="40" y="6.5" text-anchor="middle" font-size="7" fill="#8B9AB6" font-family="IBM Plex Mono, monospace">N</text>
+    <g transform="rotate(${ang.toFixed(1)} 40 40)">
+      <path d="M40 18 L46 46 L40 41 L34 46 Z" fill="#7FD8FF" opacity="${(0.45 + forca * 0.55).toFixed(2)}"/>
+    </g>
+    <circle cx="40" cy="40" r="3" fill="#F4F8FF"/>
+  </svg>`;
+}
+
+/**
+ * Curva de 24 horas: temperatura como área suavizada e probabilidade de
+ * precipitação como barras na base. Um desenho, dois dados.
+ */
+function chartSVG(temps, probs, rotulos) {
+  const n = temps.length;
+  if (!n) return '';
+  const w = 640, h = 176, L = 12, R = 12, Tp = 26, B = 26;
+  const min = Math.min(...temps), max = Math.max(...temps);
+  const span = (max - min) || 1;
+  const X = (i) => L + (i * (w - L - R)) / Math.max(1, n - 1);
+  const Y = (v) => Tp + (1 - (v - min) / span) * (h - Tp - B);
+
+  // Suavização por ponto médio: curva contínua sem depender de biblioteca.
+  let d = `M ${X(0).toFixed(1)} ${Y(temps[0]).toFixed(1)}`;
+  for (let i = 1; i < n; i++) {
+    const xa = X(i - 1), ya = Y(temps[i - 1]), xb = X(i), yb = Y(temps[i]);
+    const mx = (xa + xb) / 2;
+    d += ` Q ${xa.toFixed(1)} ${ya.toFixed(1)} ${mx.toFixed(1)} ${((ya + yb) / 2).toFixed(1)}`;
+    if (i === n - 1) d += ` Q ${xb.toFixed(1)} ${yb.toFixed(1)} ${xb.toFixed(1)} ${yb.toFixed(1)}`;
+  }
+  const area = `${d} L ${X(n - 1).toFixed(1)} ${h - B} L ${X(0).toFixed(1)} ${h - B} Z`;
+
+  // Chance de chuva sobe da linha de base: um desenho, dois dados.
+  const barras = probs.map((p, i) => {
+    if (!p) return '';
+    const bh = (p / 100) * 40;
+    return `<rect x="${(X(i) - 6).toFixed(1)}" y="${(h - B - bh).toFixed(1)}" width="12" height="${bh.toFixed(1)}"
+      rx="2" fill="#7FD8FF" opacity=".22"/>`;
+  }).join('');
+
+  const marcas = rotulos.map((r, i) => (i % 4 === 0
+    ? `<text x="${clamp(X(i), 18, w - 18).toFixed(1)}" y="${h - 7}" text-anchor="middle" font-size="10" fill="#8B9AB6" font-family="IBM Plex Mono, monospace">${r}</text>`
+    : '')).join('');
+
+  const iMax = temps.indexOf(max), iMin = temps.indexOf(min);
+  const etiqueta = (i, v, dy) => `<text x="${clamp(X(i), 24, w - 24).toFixed(1)}" y="${(Y(v) + dy).toFixed(1)}"
+      text-anchor="middle" font-size="11" fill="#F4F8FF" font-family="IBM Plex Mono, monospace">${Tm(v)}°</text>`;
+
+  return `
+  <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto" role="img"
+       aria-label="Curva de temperatura das próximas 24 horas">
+    <defs>
+      <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#7FD8FF" stop-opacity=".38"/>
+        <stop offset="100%" stop-color="#7FD8FF" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="linha" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="#8FB6FF"/><stop offset="55%" stop-color="#7FD8FF"/><stop offset="100%" stop-color="#FFC46B"/>
+      </linearGradient>
+    </defs>
+    <line x1="0" y1="${h - B}" x2="${w}" y2="${h - B}" stroke="rgba(255,255,255,.12)" stroke-width="1"/>
+    ${barras}
+    <path d="${area}" fill="url(#fill)"/>
+    <path d="${d}" fill="none" stroke="url(#linha)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="${X(0).toFixed(1)}" cy="${Y(temps[0]).toFixed(1)}" r="4" fill="#fff"/>
+    ${etiqueta(iMax, max, -9)}${etiqueta(iMin, min, Y(min) > h - B - 26 ? -9 : 16)}
+    ${marcas}
+  </svg>`;
+}
+
+/* ---------- faixas de índice ------------------------------------------------ */
+const UV_FAIXAS = [[3, 'baixo', 'Sem cuidado especial.'], [6, 'moderado', 'Protetor solar e sombra ao meio-dia.'],
+  [8, 'alto', 'Protetor, chapéu e óculos. Evite o sol do meio-dia.'],
+  [11, 'muito alto', 'Exposição rápida já queima. Sombra sempre que possível.'],
+  [99, 'extremo', 'Evite o sol aberto. Proteção total.']];
+const AQI_FAIXAS = [[20, 'boa', 'Ar limpo para qualquer atividade ao ar livre.'],
+  [40, 'razoável', 'Sem restrição para a maioria das pessoas.'],
+  [60, 'moderada', 'Grupos sensíveis podem sentir irritação.'],
+  [80, 'ruim', 'Reduza esforço prolongado ao ar livre.'],
+  [100, 'muito ruim', 'Evite atividade intensa ao ar livre.'],
+  [999, 'péssima', 'Fique em ambiente fechado sempre que der.']];
+function faixa(tabela, v) {
+  for (const f of tabela) if (v < f[0]) return f;
+  return tabela[tabela.length - 1];
+}
+
+/* ==========================================================================
+   Dados
+   ========================================================================== */
+function setStatus(msg, kind) {
+  const el = $('status');
+  el.dataset.kind = kind || '';
+  el.querySelector('span').textContent = msg;
+}
+
+async function geocode(query) {
+  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=6&language=pt&format=json`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Falha na busca de cidades');
+  const data = await res.json();
+  return data.results || [];
+}
+
+async function reverseGeocode(lat, lon) {
+  try {
+    const res = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=pt`);
+    if (res.ok) {
+      const d = await res.json();
+      return { name: d.city || d.locality || 'Local atual', region: d.countryName || '' };
+    }
+  } catch (e) { /* segue com o rótulo genérico */ }
+  return { name: 'Local atual', region: '' };
+}
+
+/** Qualidade do ar é uma consulta à parte: se falhar, o resto da página segue. */
+async function fetchAr(lat, lon) {
+  try {
+    const url = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}` +
+      '&current=european_aqi,pm2_5,pm10&timezone=auto';
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const d = await res.json();
+    return d.current || null;
+  } catch (e) { return null; }
+}
+
+async function fetchWeather(lat, lon, name, region) {
+  setStatus('Consultando a Open-Meteo...', 'loading');
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+    '&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,' +
+    'wind_direction_10m,wind_gusts_10m,surface_pressure,cloud_cover,precipitation,is_day' +
+    '&hourly=temperature_2m,weather_code,precipitation_probability,dew_point_2m' +
+    '&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,sunrise,sunset,' +
+    'precipitation_sum,precipitation_probability_max' +
+    '&timezone=auto&forecast_days=8';
+  const [res, ar] = await Promise.all([fetch(url), fetchAr(lat, lon)]);
+  if (!res.ok) throw new Error('Falha ao consultar dados meteorológicos');
+  const data = await res.json();
+  ultimo = { data, place: { name, region, lat, lon }, ar };
+  render();
+}
+
+/** Altura e trajeto do sol a partir do nascer, do pôr e da hora local. */
+function sunInfo(data) {
+  try {
+    const now = new Date(data.current.time).getTime();
+    const rise = new Date(data.daily.sunrise[0]).getTime();
+    const set = new Date(data.daily.sunset[0]).getTime();
+    const dayLen = Math.max(0, set - rise);
+    if (now >= rise && now <= set) {
+      const frac = (now - rise) / Math.max(1, set - rise);
+      return { elev: Math.sin(frac * Math.PI), frac, isNight: false, dayLen };
+    }
+    const nightLength = 24 * 3600 * 1000 - dayLen;
+    const past = now > set ? now - set : now - (set - 24 * 3600 * 1000);
+    const t = clamp(past / Math.max(1, nightLength), 0, 1);
+    return { elev: -Math.sin(t * Math.PI) * 0.85, frac: now > set ? 1 : 0, isNight: true, dayLen };
+  } catch (e) {
+    const dia = data.current && data.current.is_day;
+    return { elev: dia ? 0.6 : -0.6, frac: dia ? 0.5 : 1, isNight: !dia, dayLen: 0 };
+  }
+}
+
+const hhmm = (d) => new Date(d).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const duracao = (ms) => `${Math.floor(ms / 3600000)}h ${String(Math.round((ms % 3600000) / 60000)).padStart(2, '0')}min de sol`;
+
+/* ==========================================================================
+   Render — tudo desenhado a partir de `ultimo`, para trocar unidade sem
+   consultar a API de novo.
+   ========================================================================== */
+function render() {
+  if (!ultimo) return;
+  const { data, place, ar } = ultimo;
+  const cur = data.current;
+  const [texto, iconKey, presetKey] = codeInfo(cur.weather_code);
+  const preset = PRESETS[presetKey] || PRESETS.overcast;
+  const isDay = cur.is_day === 1;
+  const sol = sunInfo(data);
+
+  /* --- agora --- */
+  $('city').textContent = place.name;
+  $('region').textContent = place.region || '';
+  $('temp').textContent = Tm(cur.temperature_2m) + '°';
+  $('feels').textContent = Tm(cur.apparent_temperature) + '°';
+  $('cond-icon').innerHTML = ICONS[isDay || iconKey !== 'sun' ? iconKey : 'moon'](28);
+  $('cond-text').textContent = texto;
+  $('updated').textContent = hhmm(cur.time);
+  $('coords').textContent = `${place.lat.toFixed(2)}°, ${place.lon.toFixed(2)}°`;
+
+  const maxHoje = data.daily.temperature_2m_max[0], minHoje = data.daily.temperature_2m_min[0];
+  $('maxt').textContent = Tm(maxHoje) + '°';
+  $('mint').textContent = Tm(minHoje) + '°';
+  $('range-dot').style.left = clamp(((cur.temperature_2m - minHoje) / ((maxHoje - minHoje) || 1)) * 100, 0, 100) + '%';
+
+  /* --- arco solar --- */
+  $('sun-arc').innerHTML = sunArcSVG(sol.frac, sol.isNight);
+  $('sunrise').textContent = hhmm(data.daily.sunrise[0]);
+  $('sunset').textContent = hhmm(data.daily.sunset[0]);
+  $('daylen').textContent = sol.dayLen ? duracao(sol.dayLen) : '';
+
+  /* --- métricas --- */
+  const nowIdx = Math.max(0, data.hourly.time.indexOf(cur.time));
+  const orvalho = data.hourly.dew_point_2m ? data.hourly.dew_point_2m[nowIdx] : null;
+  $('humidity').innerHTML = Math.round(cur.relative_humidity_2m) + '<small>%</small>';
+  $('dew').textContent = orvalho != null ? `orvalho a ${Tm(orvalho)}°` : (cur.relative_humidity_2m > 75 ? 'ar abafado' : 'ar seco');
+  $('pressure').innerHTML = Math.round(cur.surface_pressure) + '<small>hPa</small>';
+  $('pressure-x').textContent = cur.surface_pressure > 1013 ? 'acima do padrão' : cur.surface_pressure < 1009 ? 'abaixo do padrão' : 'próxima do padrão';
+  $('cloud').innerHTML = Math.round(cur.cloud_cover) + '<small>%</small>';
+  $('cloud-x').textContent = cur.cloud_cover > 80 ? 'céu fechado' : cur.cloud_cover > 40 ? 'parcialmente encoberto' : 'céu aberto';
+  $('gust').innerHTML = Vel(cur.wind_gusts_10m) + `<small>${velUnidade()}</small>`;
+  $('precip-now').innerHTML = (cur.precipitation || 0).toFixed(1).replace('.', ',') + '<small>mm</small>';
+  $('precip-x').textContent = cur.precipitation > 0 ? 'chovendo agora' : 'sem chuva no momento';
+  $('precip-day').innerHTML = (data.daily.precipitation_sum[0] || 0).toFixed(1).replace('.', ',') + '<small>mm</small>';
+  $('precip-day-x').textContent = `chance máxima de ${data.daily.precipitation_probability_max[0] ?? 0}%`;
+
+  /* --- vento --- */
+  $('compass').innerHTML = compassSVG(cur.wind_direction_10m, cur.wind_speed_10m);
+  $('wind').textContent = Vel(cur.wind_speed_10m);
+  $('wind-unit').textContent = velUnidade();
+  $('wind-dir').textContent = `de ${cardeal(cur.wind_direction_10m)} · ${Math.round(cur.wind_direction_10m)}°`;
+  $('wind-scale').textContent = beaufort(cur.wind_speed_10m);
+
+  /* --- UV --- */
+  const uv = data.daily.uv_index_max[0];
+  if (uv != null) {
+    const f = faixa(UV_FAIXAS, uv);
+    $('uv').textContent = Math.round(uv);
+    $('uv-label').textContent = f[1];
+    $('uv-note').textContent = f[2];
+    $('uv-dot').style.left = clamp((uv / 12) * 100, 0, 100) + '%';
+  } else {
+    $('uv').textContent = '—'; $('uv-label').textContent = 'sem dado'; $('uv-note').textContent = 'A API não devolveu índice UV para este ponto.';
+  }
+
+  /* --- qualidade do ar --- */
+  if (ar && ar.european_aqi != null) {
+    const f = faixa(AQI_FAIXAS, ar.european_aqi);
+    $('aqi').textContent = Math.round(ar.european_aqi);
+    $('aqi-label').textContent = f[1];
+    $('aqi-note').textContent = `${f[2]} PM2,5 em ${(ar.pm2_5 ?? 0).toFixed(1).replace('.', ',')} µg/m³.`;
+    $('aqi-dot').style.left = clamp((ar.european_aqi / 110) * 100, 0, 100) + '%';
+    $('aqi-src').textContent = 'índice europeu';
+  } else {
+    $('aqi').textContent = '—';
+    $('aqi-label').textContent = 'sem dado';
+    $('aqi-note').textContent = 'A consulta de qualidade do ar não respondeu para este ponto.';
+    $('aqi-dot').style.left = '0%';
+    $('aqi-src').textContent = 'indisponível';
+  }
+
+  /* --- 24 horas --- */
+  const fim = Math.min(nowIdx + 24, data.hourly.time.length);
+  const temps = [], probs = [], rotulos = [];
+  let horas = '';
+  for (let i = nowIdx; i < fim; i++) {
+    const t = new Date(data.hourly.time[i]);
+    const [, ic] = codeInfo(data.hourly.weather_code[i]);
+    const agora = i === nowIdx;
+    temps.push(data.hourly.temperature_2m[i]);
+    probs.push(data.hourly.precipitation_probability[i] || 0);
+    rotulos.push(agora ? 'agora' : String(t.getHours()).padStart(2, '0') + 'h');
+    horas += `<div class="hour${agora ? ' is-now' : ''}">
+      <div class="t">${agora ? 'agora' : String(t.getHours()).padStart(2, '0') + 'h'}</div>
+      <div class="i">${ICONS[ic](24)}</div>
+      <div class="d">${Tm(data.hourly.temperature_2m[i])}°</div>
+      <div class="r">${data.hourly.precipitation_probability[i] || 0}%</div>
+    </div>`;
+  }
+  $('hours').innerHTML = horas;
+  $('chart').innerHTML = chartSVG(temps, probs, rotulos);
+  $('chart-wrap').dataset.n = temps.length;
+  ultimo.serie = { temps, probs, rotulos };
+
+  /* --- oito dias --- */
+  const maxes = data.daily.temperature_2m_max;
+  const mins = data.daily.temperature_2m_min;
+  const gMax = Math.max(...maxes), gMin = Math.min(...mins);
+  const span = gMax - gMin || 1;
+  $('days').innerHTML = data.daily.time.map((dateStr, i) => {
+    const d = new Date(dateStr + 'T12:00:00');
+    const label = i === 0 ? 'Hoje' : d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
+    const [, ic] = codeInfo(data.daily.weather_code[i]);
+    const left = ((mins[i] - gMin) / span) * 100;
+    const width = Math.max(((maxes[i] - mins[i]) / span) * 100, 8);
+    const hoje = i === 0
+      ? `<b style="left:${clamp(((cur.temperature_2m - gMin) / span) * 100, 0, 100)}%"></b>` : '';
+    return `<div class="day">
+      <div class="n">${label}<small>${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}</small></div>
+      <div>${ICONS[ic](22)}</div>
+      <div class="track"><i style="left:${left}%;width:${width}%"></i>${hoje}</div>
+      <div class="r"><span class="lo">${Tm(mins[i])}°</span> ${Tm(maxes[i])}°</div>
+    </div>`;
+  }).join('');
+  $('days-note').textContent =
+    `Faixa da semana: ${Tm(gMin)}° a ${Tm(gMax)}°. O ponto branco marca a temperatura de agora.`;
+
+  $('content').dataset.ready = 'true';
+  $('empty').hidden = true;
+  setStatus(`Dados de ${new Date(cur.time).toLocaleString('pt-BR')} · fuso ${data.timezone}`, '');
+  syncFavButton();
+
+  /* --- a atmosfera passa a representar estes dados --- */
+  const cena = {
+    cover: preset.cover, precip: preset.precip, haze: preset.haze,
+    kind: preset.kind || 'rain', storm: !!preset.storm,
+    wind: cur.wind_speed_10m, sunElevation: sol.elev, dayFraction: sol.frac
+  };
+  paintCssSky(cena);
+  if (sky) sky.apply(cena);
+  $('scene-caption').textContent =
+    `A atmosfera mostra: ${texto.toLowerCase()}, ${Math.round(cur.cloud_cover)}% de nuvens, vento de ` +
+    `${Vel(cur.wind_speed_10m)} ${velUnidade()} vindo de ${cardeal(cur.wind_direction_10m)}, ` +
+    `${isDay ? 'período diurno' : 'período noturno'}.`;
+}
+
+/* ---------- busca ------------------------------------------------------------ */
+function showSuggestions(list) {
+  suggestions = list;
+  activeSuggestion = -1;
+  const box = $('suggestions');
+  if (!list.length) { box.hidden = true; return; }
+  box.innerHTML = list.map((r, i) => `
+    <button type="button" class="suggestion" role="option" aria-selected="false" data-i="${i}">
+      <span class="n">${r.name}</span>
+      <span class="r">${[r.admin1, r.country].filter(Boolean).join(', ')}</span>
+    </button>`).join('');
+  box.hidden = false;
+  box.querySelectorAll('.suggestion').forEach((b) =>
+    b.addEventListener('click', () => selectPlace(list[parseInt(b.dataset.i, 10)])));
+}
+function hideSuggestions() { $('suggestions').hidden = true; activeSuggestion = -1; }
+
+async function selectPlace(place) {
+  hideSuggestions();
+  $('city-input').value = place.name;
+  try {
+    await fetchWeather(place.latitude, place.longitude, place.name,
+      [place.admin1, place.country].filter(Boolean).join(', '));
+  } catch (e) {
+    setStatus('Não foi possível carregar o clima agora. Tente novamente.', 'error');
+  }
+}
+
+async function runSearch() {
+  const q = $('city-input').value.trim();
+  if (!q) { setStatus('Digite o nome de uma cidade.', 'error'); $('city-input').focus(); return; }
+  setStatus('Buscando cidades...', 'loading');
+  $('search-btn').disabled = true;
+  try {
+    const results = await geocode(q);
+    if (!results.length) setStatus(`Nenhuma cidade encontrada para "${q}".`, 'error');
+    else if (results.length === 1) await selectPlace(results[0]);
+    else { showSuggestions(results); setStatus('Várias cidades encontradas — escolha uma.', ''); }
+  } catch (e) {
+    setStatus('Erro na busca. Verifique a conexão e tente de novo.', 'error');
+  }
+  $('search-btn').disabled = false;
+}
+
+/* ---------- boot -------------------------------------------------------------- */
+(function boot() {
+  sky = buildSky($('sky'), $('sky-canvas'));
+  try { unidade = localStorage.getItem(PREF_KEY) === 'f' ? 'f' : 'c'; } catch (e) { /* fica em Celsius */ }
+  document.querySelectorAll('[data-unit]').forEach((b) =>
+    b.setAttribute('aria-pressed', String(b.dataset.unit === unidade)));
+  // Céu de partida enquanto a primeira consulta não volta: fim de tarde limpo.
+  paintCssSky({ cover: 0.2, precip: 0, haze: 0.15, kind: 'rain', storm: false, wind: 8, sunElevation: 0.35, dayFraction: 0.62 });
+  renderFavs();
+
+  const clock = () => {
+    $('clock').textContent = new Date().toLocaleString('pt-BR',
+      { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  };
+  clock();
+  setInterval(clock, 30000);
+
+  document.querySelectorAll('[data-unit]').forEach((btn) => btn.addEventListener('click', () => {
+    if (unidade === btn.dataset.unit) return;
+    unidade = btn.dataset.unit;
+    try { localStorage.setItem(PREF_KEY, unidade); } catch (e) {}
+    document.querySelectorAll('[data-unit]').forEach((b) =>
+      b.setAttribute('aria-pressed', String(b.dataset.unit === unidade)));
+    render();                       // reaproveita a última resposta: nenhuma consulta nova
+  }));
+
+  $('search-btn').addEventListener('click', runSearch);
+  $('city-input').addEventListener('keydown', (e) => {
+    const box = $('suggestions');
+    if (!box.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      const items = box.querySelectorAll('.suggestion');
+      activeSuggestion = (activeSuggestion + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items.forEach((it, i) => it.setAttribute('aria-selected', String(i === activeSuggestion)));
+      items[activeSuggestion].scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (activeSuggestion >= 0 && suggestions[activeSuggestion]) selectPlace(suggestions[activeSuggestion]);
+      else runSearch();
+    }
+    if (e.key === 'Escape') hideSuggestions();
+  });
+  $('city-input').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    const q = $('city-input').value.trim();
+    if (q.length < 3) { hideSuggestions(); return; }
+    searchTimer = setTimeout(async () => {
+      try { showSuggestions(await geocode(q)); } catch (e) { hideSuggestions(); }
+    }, 380);
+  });
+  document.addEventListener('click', (e) => { if (!e.target.closest('.searchbar')) hideSuggestions(); });
+
+  /* favoritos */
+  $('fav-btn').addEventListener('click', () => {
+    if (!ultimo) return;
+    const favs = getFavs();
+    const i = favs.findIndex((f) => mesmaCidade(f, ultimo.place));
+    if (i >= 0) favs.splice(i, 1);
+    else favs.unshift({ name: ultimo.place.name, region: ultimo.place.region, lat: ultimo.place.lat, lon: ultimo.place.lon });
+    setFavs(favs);
+    renderFavs();
+    syncFavButton();
+  });
+  $('favs').addEventListener('click', async (e) => {
+    const rm = e.target.closest('[data-rm]');
+    if (rm) {
+      const favs = getFavs();
+      favs.splice(parseInt(rm.dataset.rm, 10), 1);
+      setFavs(favs); renderFavs(); syncFavButton();
+      return;
+    }
+    const chip = e.target.closest('.fav');
+    if (!chip) return;
+    const f = getFavs()[parseInt(chip.dataset.i, 10)];
+    if (!f) return;
+    $('city-input').value = f.name;
+    try { await fetchWeather(f.lat, f.lon, f.name, f.region); }
+    catch (err) { setStatus('Não foi possível carregar essa cidade agora.', 'error'); }
+  });
+  $('favs').addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('.fav')) { e.preventDefault(); e.target.click(); }
+  });
+
+  /* leitura da curva: o ponteiro mostra a hora sob o cursor */
+  const wrap = $('chart-wrap');
+  const tip = $('chart-tip');
+  wrap.addEventListener('pointermove', (e) => {
+    if (!ultimo || !ultimo.serie) return;
+    const r = wrap.getBoundingClientRect();
+    const n = ultimo.serie.temps.length;
+    const i = clamp(Math.round(((e.clientX - r.left) / r.width) * (n - 1)), 0, n - 1);
+    tip.dataset.on = 'true';
+    tip.style.left = ((i / (n - 1)) * 100) + '%';
+    tip.style.top = '28px';
+    tip.textContent = `${ultimo.serie.rotulos[i]} · ${Tm(ultimo.serie.temps[i])}° · ${ultimo.serie.probs[i]}% chuva`;
+  });
+  wrap.addEventListener('pointerleave', () => { tip.dataset.on = 'false'; });
+
+  $('geo-btn').addEventListener('click', () => {
+    if (!navigator.geolocation) { setStatus('Geolocalização não suportada neste navegador.', 'error'); return; }
+    setStatus('Obtendo sua localização...', 'loading');
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      const { latitude, longitude } = pos.coords;
+      const place = await reverseGeocode(latitude, longitude);
+      $('city-input').value = place.name;
+      try { await fetchWeather(latitude, longitude, place.name, place.region); }
+      catch (e) { setStatus('Não foi possível carregar o clima da sua localização.', 'error'); }
+    }, () => setStatus('Permissão de localização negada. Busque uma cidade manualmente.', 'error'),
+    { timeout: 8000 });
+  });
+
+  (async function init() {
+    const favs = getFavs();
+    const fallbackCity = async () => {
+      try {
+        const results = await geocode('Belo Horizonte');
+        if (results[0]) await selectPlace(results[0]);
+        else setStatus('Busque uma cidade para começar.', '');
+      } catch (e) {
+        setStatus('Não foi possível carregar os dados. Verifique a conexão.', 'error');
+      }
+    };
+    // Cidade salva tem preferência: quem já escolheu não precisa escolher de novo.
+    if (favs.length) {
+      $('city-input').value = favs[0].name;
+      try { await fetchWeather(favs[0].lat, favs[0].lon, favs[0].name, favs[0].region); return; }
+      catch (e) { /* segue para a geolocalização */ }
+    }
+    if (!navigator.geolocation) return fallbackCity();
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      const { latitude, longitude } = pos.coords;
+      const place = await reverseGeocode(latitude, longitude);
+      $('city-input').value = place.name;
+      try { await fetchWeather(latitude, longitude, place.name, place.region); }
+      catch (e) { fallbackCity(); }
+    }, fallbackCity, { timeout: 5000 });
+  })();
+})();
+
+</script>
+</body>
+</html>
